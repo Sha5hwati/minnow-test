@@ -932,6 +932,65 @@ int main()
       test.execute( ExpectFrame { make_frame( eth_a, eth_b, EthernetHeader::TYPE_IPv4, serialize( datagram ) ) } );
       test.execute( ExpectNoFrame {} );
     }
+    // test credit: Shashwati Shradha
+    {
+      const EthernetAddress local_eth = random_private_ethernet_address();
+      const EthernetAddress target_eth = random_private_ethernet_address();
+      const EthernetAddress unknown_eth = random_private_ethernet_address();
+
+      NetworkInterfaceTestHarness test {
+        "Skip invalid frame received at the interface", local_eth, Address( "5.5.5.5", 0 ) };
+
+      const auto datagram = make_datagram( "4.3.2.1", "9.8.7.6" );
+
+      // Send a datagram before knowing the EthernetAddress of the next_hop, triggering an ARP request
+      test.execute( SendDatagram { datagram, Address( "80.112.1.0", 0 ) } );
+
+      // Expect ARP request to be sent
+      test.execute( ExpectFrame { make_frame(
+        local_eth,
+        ETHERNET_BROADCAST,
+        EthernetHeader::TYPE_ARP,
+        serialize( make_arp( ARPMessage::OPCODE_REQUEST, local_eth, "5.5.5.5", {}, "80.112.1.0" ) ) ) } );
+
+      // Receive an ARP request from target which is unsupported (i.e. to our interface or ETHERNET_BROADCAST) 
+      // even though its from the target_eth that is requesting for our enternet address`.
+      test.execute( ReceiveFrame { make_frame(
+        target_eth,
+        unknown_eth,
+        EthernetHeader::TYPE_ARP,
+        // NOLINTNEXTLINE(*-suspicious-*)
+        serialize( make_arp( ARPMessage::OPCODE_REQUEST, target_eth, "80.112.1.0", {}, "5.5.5.5" ) ) ) } );
+      test.execute( ExpectNoFrame {} );
+
+      // Receive an ARP reply not destined to the interface even though its from the target_eth.
+      test.execute( ReceiveFrame { make_frame(
+        target_eth,
+        unknown_eth,
+        EthernetHeader::TYPE_ARP,
+        // NOLINTNEXTLINE(*-suspicious-*)
+        serialize( make_arp( ARPMessage::OPCODE_REPLY, target_eth, "80.112.1.0", unknown_eth, "6.6.6.6" ) ) ) } );
+      test.execute( ExpectNoFrame {} );
+
+      // Receive an IPv4 datagram from the target_eth.
+      const auto recv_datagram = make_datagram( "80.112.1.0", "5.5.5.5");
+      test.execute( ReceiveFrame {make_frame( 
+        target_eth, 
+        local_eth, 
+        EthernetHeader::TYPE_IPv4, 
+        // NOLINTNEXTLINE(*-suspicious-*)
+        serialize( recv_datagram ) ) , recv_datagram } );
+      test.execute( ExpectNoFrame {} );
+
+      // Receive an ARP reply destined to the interface from the target_eth.
+      test.execute( ReceiveFrame { make_frame(
+        target_eth,
+        local_eth,
+        EthernetHeader::TYPE_ARP,
+        // NOLINTNEXTLINE(*-suspicious-*)
+        serialize( make_arp( ARPMessage::OPCODE_REPLY, target_eth, "80.112.1.0", local_eth, "5.5.5.5" ) ) ) } );
+      test.execute( ExpectFrame { make_frame( local_eth, target_eth, EthernetHeader::TYPE_IPv4, serialize( datagram ) ) } );
+    }
   } catch ( const exception& e ) {
     cerr << e.what() << "\n";
     return EXIT_FAILURE;
