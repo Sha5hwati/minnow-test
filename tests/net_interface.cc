@@ -936,10 +936,10 @@ int main()
     {
       const EthernetAddress local_eth = random_private_ethernet_address();
       const EthernetAddress target_eth = random_private_ethernet_address();
-      const EthernetAddress unknown_eth = random_private_ethernet_address();
-
+      const EthernetAddress incoming_eth = random_private_ethernet_address();
+    
       NetworkInterfaceTestHarness test {
-        "Skip invalid frame received at the interface", local_eth, Address( "5.5.5.5", 0 ) };
+        "Handle incoming frame while waiting for response", local_eth, Address( "5.5.5.5", 0 ) };
 
       const auto datagram = make_datagram( "4.3.2.1", "9.8.7.6" );
 
@@ -952,12 +952,12 @@ int main()
         ETHERNET_BROADCAST,
         EthernetHeader::TYPE_ARP,
         serialize( make_arp( ARPMessage::OPCODE_REQUEST, local_eth, "5.5.5.5", {}, "80.112.1.0" ) ) ) } );
-
+      
       // Receive an ARP request from target which is unsupported (i.e. to our interface or ETHERNET_BROADCAST) 
       // even though its from the target_eth that is requesting for our enternet address`.
       test.execute( ReceiveFrame { make_frame(
         target_eth,
-        unknown_eth,
+        incoming_eth,
         EthernetHeader::TYPE_ARP,
         // NOLINTNEXTLINE(*-suspicious-*)
         serialize( make_arp( ARPMessage::OPCODE_REQUEST, target_eth, "80.112.1.0", {}, "5.5.5.5" ) ) ) } );
@@ -966,11 +966,25 @@ int main()
       // Receive an ARP reply not destined to the interface even though its from the target_eth.
       test.execute( ReceiveFrame { make_frame(
         target_eth,
-        unknown_eth,
+        incoming_eth,
         EthernetHeader::TYPE_ARP,
         // NOLINTNEXTLINE(*-suspicious-*)
-        serialize( make_arp( ARPMessage::OPCODE_REPLY, target_eth, "80.112.1.0", unknown_eth, "6.6.6.6" ) ) ) } );
+        serialize( make_arp( ARPMessage::OPCODE_REPLY, target_eth, "80.112.1.0", incoming_eth, "6.6.6.6" ) ) ) } );
       test.execute( ExpectNoFrame {} );
+
+      // Receive an ARP request from another ethernet frame for our interface.
+      test.execute( ReceiveFrame { make_frame(
+        incoming_eth,
+        ETHERNET_BROADCAST,
+        EthernetHeader::TYPE_ARP,
+        // NOLINTNEXTLINE(*-suspicious-*)
+        serialize( make_arp( ARPMessage::OPCODE_REQUEST, incoming_eth, "6.6.6.6", {}, "5.5.5.5" ) ) ) } );
+      test.execute( ExpectFrame { make_frame(
+        local_eth,
+        incoming_eth,
+        EthernetHeader::TYPE_ARP,
+        // NOLINTNEXTLINE(*-suspicious-*)
+        serialize( make_arp( ARPMessage::OPCODE_REPLY, local_eth, "5.5.5.5", incoming_eth, "6.6.6.6" ) ) ) } );
 
       // Receive an IPv4 datagram from the target_eth.
       const auto recv_datagram = make_datagram( "80.112.1.0", "5.5.5.5");
